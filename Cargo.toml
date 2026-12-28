@@ -1,6 +1,6 @@
 [package]
 name = "gestionnaire"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 authors = ["skylors"]
 description = "Gestionnaire de tâches rapide pour Windows : qui ralentit le PC, et comment l'arrêter"
