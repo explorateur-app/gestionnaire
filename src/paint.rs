@@ -1,8 +1,10 @@
 //! Dessin de la fenêtre et des pages.
 
+use crate::after::{self, CALM, COUNT, THENS, Then, WHENS, When};
 use crate::app::*;
-use crate::format::{count, plural, size};
+use crate::format::{self, count, plural, size};
 use crate::gfx::{Align, Color, Font, Gfx, Rect, Shade, rgb, rgba};
+use crate::journal::{Cause, Fact, summary};
 use crate::services::State;
 use crate::settings::{SPEEDS, Sort, VIEWS, View};
 use crate::theme::{ACCENTS, Mode, system_accent};
@@ -153,6 +155,10 @@ impl App {
             y += 41.0;
         }
         let Some(s) = self.snap.as_ref().map(|s| (s.cpu, s.memory.ratio(), s.disk())) else { return };
+        if self.vigil.is_some() {
+            self.paint_vigil(g, Rect::new(10.0, y + 10.0, SIDE - 22.0, 82.0));
+            y += 92.0;
+        }
         // Les courbes restent sous les yeux quand la page n'est pas celle des programmes.
         if self.tab != Tab::Programs && self.tab != Tab::Performance && self.size.1 - y > 190.0 {
             let mut y = self.size.1 - 14.0 - 54.0 * 3.0;
@@ -169,6 +175,31 @@ impl App {
             let line = Rect::new(18.0, self.size.1 - 34.0, SIDE - 38.0, 20.0);
             g.text(&format!("Allumé depuis {}", uptime()), line, Font::Caption, t.faint, Align::Left);
         }
+    }
+
+    /// Le programme dont on attend la fin, et ce qui se passera après.
+    fn paint_vigil(&mut self, g: &mut Gfx, r: Rect) {
+        let t = self.ui.t;
+        let Some(v) = &self.vigil else { return };
+        let after = match v.wish.then {
+            Then::Tell => "puis je te préviens",
+            Then::Sleep => "puis je mets le PC en veille",
+            Then::Off => "puis j'éteins le PC",
+        };
+        let calm = v.calm(self.ui.now);
+        let state = match v.wish.when {
+            When::Quiet if !v.worked => "Il n'a pas encore commencé".to_owned(),
+            When::Quiet if calm >= 5.0 => format!("Calme depuis {calm:.0} s sur {CALM:.0}"),
+            _ => after.to_owned(),
+        };
+        let title = v.wish.title.clone();
+        g.round(r, 10.0, t.accent.alpha(0.12));
+        g.outline(r, 10.0, 1.0, t.accent.alpha(0.45));
+        let inner = r.inset(12.0, 9.0);
+        g.text("J'attends la fin de", Rect { h: 18.0, w: inner.w - 24.0, ..inner }, Font::Caption, t.soft, Align::Left);
+        g.text(&title, Rect { y: inner.y + 19.0, h: 21.0, ..inner }, Font::SmallStrong, t.text, Align::Left);
+        g.text(&state, Rect { y: inner.y + 42.0, h: 18.0, ..inner }, Font::Caption, t.accent, Align::Left);
+        self.ui.icon_button(g, Rect::new(r.right() - 30.0, r.y + 5.0, 24.0, 24.0), '\u{E8BB}', Act::Button(CANCEL), true, false);
     }
 
     // ------------------------------------------------ page
@@ -204,6 +235,7 @@ impl App {
         let end = match self.tab {
             Tab::Programs => self.paint_programs(g, area),
             Tab::Performance => self.paint_performance(g, area),
+            Tab::Journal => self.paint_journal(g, area),
             Tab::Startup => self.paint_startup(g, area),
             Tab::Services => self.paint_services(g, area),
             Tab::Settings => self.paint_settings(g, area),
@@ -257,6 +289,7 @@ impl App {
                 ("Programmes", text, bad)
             }
             Tab::Performance => ("Performances", "Passe la souris sur une courbe pour voir qui a causé un pic.".into(), false),
+            Tab::Journal => ("Boîte noire", self.facts.as_deref().map_or(String::new(), summary), false),
             Tab::Startup => {
                 let on: Vec<_> = self.startup.iter().flatten().filter(|e| e.on).collect();
                 let memory: u64 = on.iter().map(|e| e.memory).sum();
@@ -284,6 +317,15 @@ impl App {
             for (i, (label, _)) in SPANS.iter().enumerate().rev() {
                 x -= Ui::chip_width(g, label, false);
                 self.ui.chip(g, x, line.cy() - 13.0, label, None, Act::Chip(i as u8), self.span == i);
+                x -= 8.0;
+            }
+            return;
+        }
+        if self.tab == Tab::Journal {
+            let mut x = line.right();
+            for (i, label) in ["Tout", "Ralentissements", "Erreurs"].into_iter().enumerate().rev() {
+                x -= Ui::chip_width(g, label, false);
+                self.ui.chip(g, x, line.cy() - 13.0, label, None, Act::Chip(i as u8), self.facet == i as u8);
                 x -= 8.0;
             }
             return;
@@ -622,7 +664,8 @@ impl App {
         let icon = n.take_left(32.0);
         self.badge_icon(g, icon.x + 2.0, r.cy(), 20.0, group);
         n.take_right(10.0);
-        let tail = if group.hung { Some(("Ne répond plus", t.danger)) } else if group.suspended() { Some(("En pause", t.soft)) } else { None };
+        let awaited = self.vigil.as_ref().is_some_and(|v| v.is_about(group));
+        let tail = if group.hung { Some(("Ne répond plus", t.danger)) } else if awaited { Some(("Attendu", t.accent)) } else if group.suspended() { Some(("En pause", t.soft)) } else { None };
         let room = n.w - tail.map_or(0.0, |(l, _)| g.width(l, Font::Caption) + 22.0) - if group.members.len() > 1 { 34.0 } else { 0.0 };
         let w = g.width(&group.title, Font::Body).min(room);
         g.text(&group.title, Rect { w: w + 2.0, ..n }, Font::Body, t.text, Align::Left);
@@ -909,6 +952,74 @@ impl App {
         y
     }
 
+    // ------------------------------------------------ boîte noire
+
+    fn paint_journal(&mut self, g: &mut Gfx, r: Rect) -> f32 {
+        let t = self.ui.t;
+        let hero = Rect::new(r.x, r.y + 2.0, r.w, 72.0);
+        self.card(g, hero);
+        if self.guard {
+            g.round(hero, 12.0, t.accent.alpha(0.08));
+        }
+        g.circle(hero.x + 40.0, hero.cy(), 20.0, t.accent.alpha(0.16));
+        g.icon('\u{E7B3}', hero.x + 40.0, hero.cy(), Font::Icon, t.accent);
+        let detail = if self.guard { "Un veilleur sans fenêtre démarre avec Windows et note chaque ralentissement." } else { "Pour l'instant, les ralentissements sont notés seulement quand Gestionnaire est ouvert." };
+        self.two_lines(g, Rect::new(hero.x + 76.0, hero.y, hero.w - 160.0, hero.h), "Veiller en permanence", detail, t.soft);
+        self.ui.switch(g, Rect::new(hero.right() - 62.0, hero.cy() - 11.0, 42.0, 22.0), Act::Button(GUARD), self.guard);
+        let low = Rect { y: hero.bottom(), ..r };
+        if self.facts.is_none() {
+            return self.empty(g, low, '\u{E81C}', "Lecture du journal de Windows", "Un instant.");
+        }
+        let all: Vec<Fact> = self.shown_facts().into_iter().cloned().collect();
+        if all.is_empty() {
+            return self.empty(g, low, '\u{E73E}', "Rien à signaler", "Aucun souci noté depuis 30 jours.");
+        }
+        let now = format::now();
+        let mut y = hero.bottom() + 6.0;
+        let mut i = 0;
+        while i < all.len() {
+            let day = format::day(all[i].at, now);
+            let n = all[i..].iter().take_while(|f| format::day(f.at, now) == day).count();
+            g.text(&day, Rect::new(r.x + 4.0, y + 8.0, r.w, 24.0), Font::SmallStrong, t.soft, Align::Left);
+            y += 38.0;
+            self.card(g, Rect::new(r.x, y, r.w, 56.0 * n as f32));
+            for (k, f) in all[i..i + n].iter().enumerate() {
+                let line = Rect::new(r.x, y, r.w, 56.0);
+                y += 56.0;
+                if !self.ui.shows(line) {
+                    continue;
+                }
+                if k > 0 {
+                    g.hline(line.x + 16.0, line.y, line.w - 32.0, t.line);
+                }
+                let (glyph, c) = match f.what {
+                    Cause::Cpu => ('\u{E950}', t.warn),
+                    Cause::Memory => ('\u{E964}', t.warn),
+                    Cause::Disk => ('\u{EDA2}', t.warn),
+                    Cause::Hung => ('\u{E916}', t.warn),
+                    Cause::Crash => ('\u{E783}', t.warn),
+                    Cause::Blue | Cause::Cut => ('\u{E7E8}', t.danger),
+                };
+                let (x, own) = (line.x + 18.0, matches!(f.what, Cause::Hung | Cause::Crash) && f.path.is_some());
+                if own {
+                    self.file_icon(g, x, line.cy(), 28.0, f.path.as_deref(), glyph);
+                } else {
+                    g.round(Rect::new(x, line.cy() - 15.0, 30.0, 30.0), 8.0, c.alpha(0.16));
+                    g.icon(glyph, x + 15.0, line.cy(), Font::Icon, c);
+                }
+                self.two_lines(g, Rect::new(line.x + 64.0, line.y, line.w - 140.0, line.h), &f.title(), &f.detail(), t.soft);
+                g.text(&format::hour(f.at), Rect::new(line.right() - 76.0, line.y, 56.0, line.h), Font::Small, t.faint, Align::Right);
+            }
+            i += n;
+        }
+        y += 18.0;
+        let label = "Effacer les relevés";
+        let w = self.ui.button_width(g, None, label);
+        g.text("30 derniers jours. Tout reste sur ce PC.", Rect::new(r.x + 4.0, y, r.w - w - 20.0, 34.0), Font::Small, t.faint, Align::Left);
+        self.ui.button(g, Rect::new(r.right() - w, y, w, 34.0), None, label, Act::Button(WIPE), Tone::Plain);
+        y + 34.0
+    }
+
     // ------------------------------------------------ démarrage
 
     fn paint_startup(&mut self, g: &mut Gfx, r: Rect) -> f32 {
@@ -1022,12 +1133,13 @@ impl App {
         mark(g, Rect::new(hero.x + 20.0, hero.cy() - 22.0, 44.0, 44.0));
         let detail = match (&self.other, self.replaced) {
             (Some(_), _) => "Un autre programme a déjà pris la place. Tu peux la reprendre ici.",
+            (_, true) if self.old => "C'est une ancienne version. Windows demandera ton accord.",
             (_, true) => "Ctrl+Maj+Échap et le clic droit sur la barre des tâches ouvrent celui-ci.",
             _ => "Ctrl+Maj+Échap ouvrira celui-ci. Rien n'est supprimé, et tu peux revenir en arrière.",
         };
         self.two_lines(g, Rect::new(hero.x + 82.0, hero.y, hero.w - 260.0, hero.h), if self.replaced { "Il remplace celui de Windows" } else { "Remplacer celui de Windows" }, detail, t.soft);
-        let (label, tone) = if self.busy { ("Un instant…", Tone::Plain) } else if self.replaced { ("Rendre la place", Tone::Plain) } else { ("Remplacer", Tone::Accent) };
-        button(self, g, hero, label, REPLACE, tone);
+        let (label, tone) = if self.busy { ("Un instant…", Tone::Plain) } else if self.old { ("Mettre à jour", Tone::Accent) } else if self.replaced { ("Rendre la place", Tone::Plain) } else { ("Remplacer", Tone::Accent) };
+        button(self, g, hero, label, if self.old { RENEW } else { REPLACE }, tone);
 
         let mut y = hero.bottom() + 14.0;
         self.card(g, Rect::new(r.x, y, r.w, h * 5.0));
@@ -1222,7 +1334,13 @@ impl App {
         let t = self.ui.t;
         let Some(sheet) = self.sheet.take() else { return };
         let w = 500.0;
-        let h = if matches!(sheet, Sheet::Run { .. }) { 252.0 } else { 196.0 };
+        let h = match sheet {
+            Sheet::Run { .. } => 252.0,
+            Sheet::After(_) => 372.0,
+            Sheet::Count { .. } => 236.0,
+            Sheet::Over { .. } => 176.0,
+            Sheet::Confirm { .. } => 196.0,
+        };
         let r = Rect::new((self.size.0 - w) / 2.0, ((self.size.1 - h) * 0.42).max(20.0), w, h);
         g.shadow(r, 14.0, 34.0, 0.5 * t.shade);
         g.round(r, 14.0, t.raised);
@@ -1237,13 +1355,68 @@ impl App {
             low.take_right(10.0);
         };
         match &sheet {
-            Sheet::Confirm { title, detail, yes, .. } => {
+            Sheet::Confirm { title, detail, no, yes, .. } => {
                 g.text(title, inner.take_top(32.0), Font::Big, t.text, Align::Left);
                 inner.take_top(8.0);
                 g.paragraph(&utf16(detail), inner, Font::Body, t.soft, Align::Left);
                 // Le choix prudent est celui qu'on voit en premier.
-                button(self, g, &mut low, "Laisser tranquille", NO, Tone::Accent);
+                button(self, g, &mut low, no, NO, Tone::Accent);
                 button(self, g, &mut low, yes, YES, Tone::Plain);
+            }
+            Sheet::After(wish) => {
+                let mut head = inner.take_top(38.0);
+                let i = head.take_left(44.0);
+                self.file_icon(g, i.x, i.cy(), 32.0, wish.path.as_deref(), '\u{ECAA}');
+                g.text(&format!("Quand {} a fini…", wish.title), head, Font::Big, t.text, Align::Left);
+                let mut chips = |app: &mut App, g: &mut Gfx, title: &str, all: &[(usize, &str, bool)]| {
+                    inner.take_top(14.0);
+                    g.text(title, inner.take_top(24.0), Font::SmallStrong, t.soft, Align::Left);
+                    let line = inner.take_top(34.0);
+                    let mut x = line.x;
+                    for &(i, label, on) in all {
+                        x += app.ui.chip(g, x, line.y + 4.0, label, None, Act::Side(i), on) + 8.0;
+                    }
+                };
+                let whens: Vec<_> = WHENS.iter().enumerate().map(|(i, (w, l))| (i, *l, *w == wish.when)).collect();
+                chips(self, g, "Pour lui, finir, c'est quand :", &whens);
+                // Un PC sans veille ne la propose pas.
+                let thens: Vec<_> = THENS.iter().enumerate().filter(|(_, (w, _))| *w != Then::Sleep || after::can_sleep()).map(|(i, (w, l))| (10 + i, *l, *w == wish.then)).collect();
+                chips(self, g, "Et ensuite :", &thens);
+                inner.take_top(14.0);
+                let fini = match wish.when {
+                    When::Closed => "Il doit se fermer complètement, pas seulement disparaître de l'écran.",
+                    When::Quiet => "Une minute sans toucher au processeur, au disque ni à la carte graphique. S'il n'a pas commencé, je l'attends.",
+                };
+                let next = match wish.then {
+                    Then::Tell => "Garde Gestionnaire ouvert ou réduit.",
+                    Then::Sleep => "Tu auras 60 secondes pour annuler.",
+                    Then::Off => "Tu auras 60 secondes pour annuler. S'il reste un document à enregistrer, Windows attendra.",
+                };
+                g.paragraph(&utf16(&format!("{fini} {next}")), inner, Font::Small, t.soft, Align::Left);
+                button(self, g, &mut low, "C'est parti", YES, Tone::Accent);
+                button(self, g, &mut low, "Annuler", NO, Tone::Plain);
+            }
+            Sheet::Count { title, then, until } => {
+                let left = (until - self.ui.now).max(0.0);
+                let ring = inner.take_right(96.0);
+                let (x, y) = (ring.right() - 44.0, inner.y + 48.0);
+                g.ring(x, y, 40.0, 5.0, t.line);
+                g.arc(x, y, 40.0, 0.0, (left / COUNT) as f32, 5.0, t.accent);
+                g.text(&format!("{:.0}", left.ceil()), Rect::new(x - 40.0, y - 22.0, 80.0, 44.0), Font::Huge, t.text, Align::Center);
+                g.text(if *then == Then::Off { "Le PC va s'éteindre" } else { "Le PC va se mettre en veille" }, inner.take_top(34.0), Font::Big, t.text, Align::Left);
+                inner.take_top(6.0);
+                let more = if *then == Then::Off { " Enregistre ce qui est ouvert." } else { "" };
+                g.paragraph(&utf16(&format!("{title} a fini.{more}")), inner, Font::Body, t.soft, Align::Left);
+                button(self, g, &mut low, "Annuler", NO, Tone::Accent);
+                button(self, g, &mut low, "Tout de suite", YES, Tone::Plain);
+            }
+            Sheet::Over { title, text } => {
+                let i = inner.take_left(52.0);
+                g.circle(i.x + 18.0, i.y + 24.0, 18.0, t.good.alpha(0.18));
+                g.icon('\u{E73E}', i.x + 18.0, i.y + 24.0, Font::Icon, t.good);
+                g.text(title, inner.take_top(30.0), Font::Big, t.text, Align::Left);
+                g.text(text, inner.take_top(24.0), Font::Body, t.soft, Align::Left);
+                button(self, g, &mut low, "OK", YES, Tone::Accent);
             }
             Sheet::Run { text, admin, error, busy } => {
                 g.text("Nouvelle tâche", inner.take_top(32.0), Font::Big, t.text, Align::Left);

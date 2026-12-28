@@ -6,8 +6,11 @@
 //! Sans `reel`, le PC est inventé : aucun vrai programme n'est montré ni touché.
 
 use gestionnaire::act::Target;
-use gestionnaire::app::{App, Res, TABS, id_of};
+use gestionnaire::after::{Subject, Then, When, Wish};
+use gestionnaire::app::{App, Res, Sheet, TABS, id_of};
+use gestionnaire::format::{SECOND, days_ago, now};
 use gestionnaire::gfx::{Gfx, Rect};
+use gestionnaire::journal::{Cause, Fact, merge};
 use gestionnaire::probe::{Disk, Gpu, Memory, Net, Probe};
 use gestionnaire::services::{Service, State};
 use gestionnaire::settings::Settings;
@@ -161,6 +164,23 @@ fn show_off(app: &mut App) {
         entry("Pilote audio", "Realtek", r"C:\demo\audio.exe", true, 24, Source::Machine, false),
         entry("Spotify", "Spotify AB", r"C:\demo\spotify.exe", false, 0, Source::User, false),
     ]);
+    // Hier et avant-hier : les heures inventées sont toujours passées.
+    let day = |days: i64, h: i64, min: i64| days_ago(now(), days) + (h * 3600 + min * 60) * SECOND;
+    let fact = |at, what, seconds, who: &[(&str, f64)], note: &str| Fact { at, what, seconds, count: 1, who: who.iter().map(|(n, v)| ((*n).into(), *v)).collect(), path: None, note: note.into() };
+    let gb = (1u64 << 30) as f64;
+    app.facts = Some(merge(
+        vec![],
+        vec![
+            fact(day(1, 21, 14), Cause::Cpu, 48, &[("Un grand jeu", 0.62), ("Google Chrome", 0.21)], ""),
+            fact(day(1, 20, 2), Cause::Memory, 190, &[("Google Chrome", 6.4 * gb), ("Un grand jeu", 3.9 * gb)], ""),
+            fact(day(1, 18, 40), Cause::Hung, 12, &[("Vieux logiciel", 0.0)], ""),
+            fact(day(1, 11, 5), Cause::Disk, 75, &[("Steam", 212e6)], ""),
+            fact(day(5, 22, 31), Cause::Blue, 0, &[("Un grand jeu", 0.0), ("Discord", 0.0), ("Google Chrome", 0.0)], "0x116"),
+            fact(day(5, 19, 8), Cause::Crash, 0, &[("Vieux logiciel", 0.0)], "vieux.dll"),
+            fact(day(5, 17, 50), Cause::Crash, 0, &[("Vieux logiciel", 0.0)], "vieux.dll"),
+        ],
+        now(),
+    ));
     let service = |name: &str, title: &str, state, start, maker: &str, windows| Service { name: name.into(), title: title.into(), state, pid: if state == State::On { 4120 } else { 0 }, start, maker: maker.into(), windows, stops: true };
     app.services = Some(vec![
         service("Audiosrv", "Audio Windows", State::On, "Automatique", "Microsoft Corporation", true),
@@ -257,11 +277,43 @@ fn main() {
                     turn(&mut app, &mut g, 400);
                 }
             }
+            // Il remplace celui de Windows, dans une version dépassée.
+            "depasse" => {
+                (app.replaced, app.old) = (true, true);
+                app.redraw();
+            }
             "onglet" => {
                 // Sans relire le vrai PC par-dessus la démonstration.
                 app.tab = TABS[n[0] as usize].0;
                 app.redraw();
             }
+            // « attendre:Steam,1,2 » : fini quand il ne travaille plus, puis éteindre. Rien n'est éteint pour de vrai.
+            "attendre" => {
+                let mut v = value.split(',');
+                let title = v.next().unwrap_or("");
+                let g = app.snap.as_ref().and_then(|s| s.groups.iter().find(|g| g.title == title)).unwrap();
+                let when = if v.next() == Some("1") { When::Quiet } else { When::Closed };
+                let then = [Then::Tell, Then::Sleep, Then::Off][v.next().map_or(0, |n| n.parse().unwrap())];
+                let wish = Wish { subject: Subject::Whole(g.key.clone()), title: title.into(), path: g.path.clone(), when, then };
+                app.wait_for(wish);
+            }
+            // Le programme attendu se ferme.
+            "finit" => {
+                let (mut s, p) = made();
+                s.groups.retain(|g| g.title != value);
+                let end = Instant::now() + Duration::from_secs(8);
+                while app.vigil.is_some() && Instant::now() < end {
+                    app.measured(s.clone(), p[599].clone());
+                    turn(&mut app, &mut g, 500);
+                }
+            }
+            // Le compte à rebours arrive à sa fin.
+            "presse" => {
+                if let Some(Sheet::Count { until, .. }) = &mut app.sheet {
+                    *until = app.started.elapsed().as_secs_f64() + n[0] as f64;
+                }
+            }
+            "ferme" => println!("peut fermer : {}", app.may_close()),
             "va" => app.go(TABS[n[0] as usize].0),
             "ressource" => [Res::Cpu, Res::Memory, Res::Disk(0), Res::Net(1), Res::Gpu(1)][n[0] as usize].clone_into(&mut app.res),
             "tout" => app.redraw(),

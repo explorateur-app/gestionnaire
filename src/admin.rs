@@ -3,6 +3,7 @@
 
 use crate::act::{self, Deed, Fail, Target};
 use crate::base::Bases;
+use crate::integration::Spot;
 use crate::replace::Place;
 use crate::services;
 use crate::startup::{self, Source};
@@ -36,8 +37,13 @@ fn ask(what: &str) -> Result<bool, String> {
         let args: Vec<String> = what.split(' ').map(str::to_owned).collect();
         return obey(&bases, &args[0], &args[1..]).map(|()| true);
     }
+    ask_from(&std::env::current_exe().map_err(|e| e.to_string())?, what)
+}
+
+/// Pose la question de Windows, puis lit le résultat.
+fn ask_from(exe: &Path, what: &str) -> Result<bool, String> {
     let file = note();
-    if !crate::shell::elevated(&format!("--admin \"{}\" {what}", file.display()))? {
+    if !crate::shell::elevated(exe, &format!("--admin \"{}\" {what}", file.display()))? {
         return Ok(false);
     }
     let text = std::fs::read_to_string(&file).map_err(|_| "La demande en administrateur n'a pas répondu.".to_owned())?;
@@ -59,6 +65,15 @@ pub fn service(name: &str, order: &str) -> Result<bool, String> {
 
 pub fn replace(on: bool) -> Result<bool, String> {
     ask(&format!("remplacer {}", on as u8))
+}
+
+/// Met la version installée à la place de la vieille copie, même quand c'est la vieille qui tourne.
+pub fn refresh() -> Result<bool, String> {
+    let installed = Spot::here().exe();
+    if crate::system::is_admin() || Bases::here().trial.is_some() {
+        return Place::here().set(true, &installed).map(|()| true).map_err(|e| e.to_string());
+    }
+    ask_from(&installed, "remplacer 1")
 }
 
 pub fn act(all: &[Target], deed: Deed) -> Result<bool, String> {

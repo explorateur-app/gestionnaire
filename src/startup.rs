@@ -216,6 +216,26 @@ fn readable(name: &str) -> String {
     String::from_utf16_lossy(&out[..out.iter().position(|&c| c == 0).unwrap_or(0)])
 }
 
+/// Un programme de l'utilisateur se lance-t-il avec Windows, sous ce nom ?
+pub fn has(bases: &Bases, id: &str) -> bool {
+    bases.key(false, RUN).and_then(|k| k.get_raw_value(id)).is_ok() && is_on(bases, Source::User, id)
+}
+
+pub fn add(bases: &Bases, id: &str, command: &str) -> io::Result<()> {
+    bases.create_key(false, RUN)?.set_value(id, &command)?;
+    set(bases, Source::User, id, true)
+}
+
+pub fn drop(bases: &Bases, id: &str) -> io::Result<()> {
+    for path in [RUN.to_owned(), Source::User.approved()] {
+        match bases.create_key(false, &path)?.delete_value(id) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Coupe ou rallume un lancement automatique. Il doit encore exister.
 pub fn set(bases: &Bases, source: Source, id: &str, on: bool) -> io::Result<()> {
     let gone = || io::Error::new(io::ErrorKind::NotFound, "Ce programme n'est plus dans le démarrage.");

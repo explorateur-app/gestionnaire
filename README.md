@@ -11,6 +11,8 @@ Un gestionnaire de tâches gratuit pour Windows 10 et 11, écrit en Rust. Il dit
 - **Programmes** : une ligne par programme, avec le processeur, la mémoire, les fichiers et la carte graphique. En haut, une phrase nomme ce qui ralentit le PC.
 - **Fin de tâche**, pause, priorité, ouverture du dossier. Les processus dont Windows a besoin pour rester allumé sont protégés.
 - **Performances** : les dix dernières minutes. La souris sur un pic montre qui l'a causé.
+- **Boîte noire** : écrans bleus, coupures, plantages et ralentissements des 30 derniers jours, avec le coupable probable.
+- **Quand c'est fini…** : prévient, met en veille ou éteint le PC quand un programme se ferme ou ne travaille plus. Une minute pour annuler.
 - **Démarrage** et **Services** : ce qui se lance tout seul, et ce qui tourne sans fenêtre.
 - **À la place de celui de Windows**, en option : <kbd>Ctrl</kbd> <kbd>Maj</kbd> <kbd>Échap</kbd> ouvre alors Gestionnaire. Rien n'est supprimé, un bouton rend la place.
 

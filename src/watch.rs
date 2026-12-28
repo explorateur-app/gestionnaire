@@ -150,12 +150,12 @@ pub struct Watch {
 }
 
 impl Watch {
-    pub fn start(wake: &Waker, every: f64) -> Watch {
+    pub fn start(wake: &Waker, every: f64, probe: fn() -> Probe) -> Watch {
         let (orders, rx) = channel();
         let inbox: Arc<Mutex<Option<(Snap, Point)>>> = Arc::default();
         let (out, wake) = (inbox.clone(), wake.clone());
         std::thread::spawn(move || {
-            let mut eye = Eye::new(Probe::new());
+            let mut eye = Eye::new(probe());
             let mut every = every;
             // La première mesure n'a rien à comparer : la deuxième suit de près.
             let mut wait = 0.35;
@@ -599,6 +599,16 @@ fn pretty(name: &str) -> String {
     name[..cut].to_owned()
 }
 
+/// Nom d'un programme qui ne tourne plus : celui de son éditeur, ou celui de son fichier.
+pub fn title_of(file: &str, path: Option<&Path>) -> String {
+    let name = path.map(|p| version_info(p).0).unwrap_or_default();
+    // « Jeu-Win64-Shipping.exe » : la fin ne dit que la façon dont il a été construit.
+    let bare = |s: &str| s.trim_end_matches("-Win64-Shipping").trim_end_matches("-Shipping").to_owned();
+    // « Microsoft.Media.Player », un nom de paquet du Store.
+    let bare = |s: &str| if s.starts_with("Microsoft.") { bare(s)[10..].replace('.', " ") } else { bare(s) };
+    if name.is_empty() || name.chars().count() > 60 || name.contains("BootstrapPackagedGame") { bare(&pretty(file)) } else { bare(&tidy(&name)) }
+}
+
 fn top(groups: &[Group], f: impl Fn(&Group) -> f32) -> Top {
     let mut best: [(usize, f32); 3] = [(usize::MAX, 0.0); 3];
     for (i, g) in groups.iter().enumerate() {
@@ -663,6 +673,13 @@ mod tests {
         assert!(hosts.kind == Kind::Windows && hosts.members.len() > 5);
         assert!(s.groups.iter().any(|g| g.vital && g.title == "Système"));
         assert!(p.by_memory[0].1 >= p.by_memory[1].1 && p.by_memory[1].1 >= p.by_memory[2].1);
+    }
+
+    #[test]
+    fn names_programs_that_are_gone() {
+        assert_eq!(title_of("Jeu-Win64-Shipping.exe", None), "Jeu");
+        assert_eq!(title_of("Microsoft.Media.Player.exe", None), "Media Player");
+        assert_eq!(title_of("outil.exe", None), "outil");
     }
 
     #[test]

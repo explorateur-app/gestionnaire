@@ -261,6 +261,11 @@ impl Probe {
         Probe { buffer: Vec::new(), cores: Vec::new(), drives: Vec::new(), nets: HashMap::new(), counters: None, cards: Vec::new(), late: None, base_mhz: 0.0, items: Vec::new(), heat: false }
     }
 
+    /// Sans carte graphique ni réseau à préparer, pour le veilleur.
+    pub fn light() -> Probe {
+        Probe { drives: drives(), ..Probe::quick() }
+    }
+
     pub fn new() -> Probe {
         let base = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0").and_then(|k| k.get_value::<u32, _>("~MHz")).unwrap_or(0);
         Probe { drives: drives(), late: Some(std::thread::spawn(|| (counters(), cards()))), base_mhz: base as f32, ..Probe::quick() }

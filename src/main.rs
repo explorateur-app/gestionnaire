@@ -5,7 +5,7 @@ use gestionnaire::settings::Settings;
 use gestionnaire::setup::{self, Setup};
 use gestionnaire::wake::Waker;
 use gestionnaire::window::{self, Look, Turn};
-use gestionnaire::{act, admin, log, replace};
+use gestionnaire::{act, admin, log, recorder, replace};
 use std::time::Duration;
 use windows::Win32::System::Threading::{GetCurrentProcess, HIGH_PRIORITY_CLASS, SetPriorityClass};
 use windows::core::{Result, w};
@@ -34,6 +34,8 @@ fn main() {
             window::close_all(Duration::from_secs(5));
             open_app()
         }
+        // Lancé avec Windows, si l'utilisateur l'a demandé : la boîte noire, sans fenêtre.
+        Some("--veilleur") => recorder::serve(),
         Some("--installer") => open_setup(false),
         Some("--desinstaller") => open_setup(true),
         _ if setup::is_wanted() => open_setup(false),

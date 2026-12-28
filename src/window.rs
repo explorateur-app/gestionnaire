@@ -35,6 +35,8 @@ pub enum Ask {
     Try,
     /// Rester devant les autres fenêtres, ou non.
     Top(bool),
+    /// Se montrer tout de suite, devant tout le monde.
+    Raise,
 }
 
 /// Contenu d'une fenêtre. Tout est en unités logiques.
@@ -70,6 +72,10 @@ pub trait Screen {
         None
     }
     fn tick(&mut self) {}
+    /// L'utilisateur ferme la fenêtre. `false` : la page lui pose d'abord une question.
+    fn may_close(&mut self) -> bool {
+        true
+    }
     /// La fenêtre se ferme : arrêter ce qui peut l'être, enregistrer.
     fn wind_down(&mut self, _place: Option<([i32; 4], bool)>) {}
     /// Un travail doit finir avant de quitter.
@@ -105,6 +111,10 @@ pub fn main_class() -> PCWSTR {
 
 /// Une autre instance demande de revenir au premier plan.
 const WM_COME: u32 = WM_APP + 2;
+/// Réponse de l'utilisateur à une notification.
+pub const WM_BELL: u32 = WM_APP + 3;
+/// Fermeture demandée par l'installation ou par la version administrateur : sans question.
+const FIRMLY: WPARAM = WPARAM(1);
 const TICK: usize = 1;
 
 struct Host {
@@ -204,7 +214,7 @@ impl Host {
         self.show_progress();
         if self.closing && !self.screen.is_busy() {
             unsafe {
-                let _ = PostMessageW(Some(self.h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(Some(self.h), WM_CLOSE, FIRMLY, LPARAM(0));
             }
         }
         self.screen.take_asks()
@@ -363,6 +373,13 @@ fn obey(h: HWND, ask: Ask) {
                     let _ = SetWindowPos(h, Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
             }
+            Ask::Raise => {
+                if !quiet() {
+                    let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
+                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                    let _ = SetForegroundWindow(h);
+                }
+            }
             Ask::Launch => open(h, &Spot::here().exe(), None),
             Ask::Try => open(h, &std::env::current_exe().unwrap_or_default(), Some("--sans-installer")),
         }
@@ -376,7 +393,7 @@ fn open(h: HWND, exe: &Path, arg: Option<&str>) {
         if let Err(e) = std::process::Command::new(exe).args(arg).spawn() {
             crate::log(&format!("ouverture : {e}"));
         }
-        let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        let _ = PostMessageW(Some(h), WM_CLOSE, FIRMLY, LPARAM(0));
     }
 }
 
@@ -636,7 +653,20 @@ unsafe fn handle(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
                 Some(LRESULT(1))
             }
 
+            // Clic sur la notification.
+            WM_BELL if matches!(lp.0 as u32 & 0xFFFF, NIN_BALLOONUSERCLICK | WM_LBUTTONUP) => {
+                let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
+                let _ = SetForegroundWindow(h);
+                DONE
+            }
+
             WM_CLOSE => {
+                if wp != FIRMLY && !event(|host| host.screen.may_close())? {
+                    if IsIconic(h).as_bool() && !quiet() {
+                        let _ = ShowWindow(h, SW_RESTORE);
+                    }
+                    return DONE;
+                }
                 let busy = event(|host| {
                     host.screen.wind_down(host.place());
                     host.closing = host.screen.is_busy();
@@ -738,7 +768,7 @@ pub fn close_all(limit: Duration) -> bool {
     let mut last = None;
     while let Some(h) = find(last) {
         unsafe {
-            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(h), WM_CLOSE, FIRMLY, LPARAM(0));
         }
         last = Some(h);
     }

@@ -55,6 +55,13 @@ impl Place {
         self.value().is_some_and(|v| v.to_lowercase().contains(&self.exe().display().to_string().to_lowercase()))
     }
 
+    /// La copie qui s'ouvre à la place de celui de Windows n'est pas la version installée :
+    /// une mise à jour est passée sans l'accord de Windows.
+    pub fn is_old(&self, installed: &Path) -> bool {
+        let read = |p: &Path| std::fs::read(p).ok();
+        self.is_on() && read(installed).is_some_and(|new| read(&self.exe()).is_some_and(|old| old != new))
+    }
+
     /// Un autre programme a-t-il déjà pris la place (Process Explorer, par exemple) ?
     pub fn other(&self) -> Option<String> {
         self.value().filter(|_| !self.is_on())
@@ -148,8 +155,11 @@ mod tests {
         p.set(true, &from).unwrap();
         assert!(p.is_on() && p.other().is_none());
         // Une mise à jour remplace la copie.
+        assert!(!p.is_old(&from));
         std::fs::write(&from, "deux").unwrap();
+        assert!(p.is_old(&from) && !p.is_old(&root.join("absent.exe")));
         p.set(true, &from).unwrap();
+        assert!(!p.is_old(&from));
         assert_eq!(std::fs::read_to_string(p.exe()).unwrap(), "deux");
         p.set(false, &from).unwrap();
         assert!(!p.is_on() && !p.dir.exists() && from.is_file());

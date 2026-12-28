@@ -167,6 +167,8 @@ impl Setup {
         self.work(move |send| {
             // La version ouverte enregistre ses réglages en se fermant : l'attendre avant d'écrire.
             crate::window::close_all(Duration::from_secs(5));
+            // Le veilleur tient aussi le programme : il repart une fois la nouvelle version en place.
+            crate::recorder::dismiss(Duration::from_secs(5));
             let done = if removing { remove(forget) } else { install(desktop, mode, replace, &|r, t| send(Step::At(r, t.into()))) };
             send(Step::End(done));
         });
@@ -405,6 +407,7 @@ fn install(desktop: bool, mode: Mode, replace: bool, step: &dyn Fn(f32, &str)) -
     let mut s = Settings::load();
     s.mode = mode;
     s.save().map_err(plain)?;
+    crate::recorder::wake_up(&crate::base::Bases::here());
     // Déjà en place, la copie de Program Files est à rafraîchir aussi.
     if replace || Place::here().is_on() {
         step(0.85, "Windows te demande ton accord");
@@ -417,6 +420,7 @@ fn remove(forget: bool) -> Result<bool, String> {
     if Place::here().is_on() && !admin::replace(false)? {
         return Err("Il remplace encore celui de Windows. Accepte la question de Windows pour lui rendre sa place, puis le retirer.".into());
     }
+    crate::recorder::want(&crate::base::Bases::here(), false).map_err(plain)?;
     Spot::here().uninstall(forget).map_err(plain)?;
     Ok(false)
 }

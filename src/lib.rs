@@ -3,13 +3,16 @@
 
 pub mod act;
 pub mod admin;
+pub mod after;
 pub mod app;
 pub mod base;
 pub mod format;
 pub mod integration;
+pub mod journal;
 pub mod known;
 pub mod paint;
 pub mod probe;
+pub mod recorder;
 pub mod replace;
 pub mod services;
 pub mod settings;

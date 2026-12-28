@@ -58,6 +58,23 @@ pub fn date(time: i64, now: i64) -> String {
     }
 }
 
+/// « Aujourd'hui », « Hier », « Jeudi 24 décembre ».
+pub fn day(time: i64, now: i64) -> String {
+    const DAYS: [&str; 7] = ["Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"];
+    const WHOLE: [&str; 12] = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+    let (Some(t), Some(n)) = (local(time), local(now)) else { return String::new() };
+    match day_number(&n) - day_number(&t) {
+        0 => "Aujourd'hui".into(),
+        1 => "Hier".into(),
+        _ => format!("{} {} {}", DAYS[t.wDayOfWeek as usize % 7], if t.wDay == 1 { "1er".into() } else { t.wDay.to_string() }, WHOLE[(t.wMonth as usize).clamp(1, 12) - 1]),
+    }
+}
+
+/// « 14:02 »
+pub fn hour(time: i64) -> String {
+    local(time).map_or(String::new(), |t| format!("{:02}:{:02}", t.wHour, t.wMinute))
+}
+
 /// Horodatage utilisable dans un nom de fichier.
 pub fn stamp(time: i64) -> String {
     local(time).map_or(String::new(), |t| {

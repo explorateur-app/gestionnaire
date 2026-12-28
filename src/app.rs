@@ -1,9 +1,14 @@
 //! État de l'application et travail en arrière-plan. Ne connaît pas la fenêtre.
 
 use crate::act::{self, Deed, Fail, Target};
+use crate::after::{self, Subject, THENS, Vigil, WHENS, When, Wish};
 use crate::base::Bases;
 use crate::gfx::{Gfx, Rect};
+use crate::integration::Spot;
+use crate::journal::{self, Fact};
 use crate::paint::TOP;
+use crate::probe::Probe;
+use crate::recorder::{self, Recorder};
 use crate::replace::{self, Place};
 use crate::services::{self, Service, State};
 use crate::settings::{SORTS, SPEEDS, Settings, Sort, VIEWS, View};
@@ -29,14 +34,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 pub enum Tab {
     Programs,
     Performance,
+    Journal,
     Startup,
     Services,
     Settings,
 }
 
-pub const TABS: [(Tab, &str, char); 5] = [
+pub const TABS: [(Tab, &str, char); 6] = [
     (Tab::Programs, "Programmes", '\u{ECAA}'),
     (Tab::Performance, "Performances", '\u{E9D9}'),
+    (Tab::Journal, "Boîte noire", '\u{E81C}'),
     (Tab::Startup, "Démarrage", '\u{E7E8}'),
     (Tab::Services, "Services", '\u{E9F5}'),
     (Tab::Settings, "Réglages", '\u{E713}'),
@@ -80,6 +87,7 @@ pub enum Cmd {
     Close,
     End,
     Do(Deed),
+    After,
     Restart,
     Reveal,
     CopyPath,
@@ -105,12 +113,20 @@ pub struct Menu {
 pub enum Then {
     End(String, Vec<Target>),
     Service(String, &'static str),
+    /// Fermer la fenêtre alors qu'elle attend la fin d'un programme.
+    Leave,
 }
 
 pub enum Sheet {
-    Confirm { title: String, detail: String, yes: &'static str, then: Then },
+    Confirm { title: String, detail: String, no: &'static str, yes: &'static str, then: Then },
     /// « Nouvelle tâche ».
     Run { text: String, admin: bool, error: String, busy: bool },
+    /// « Quand c'est fini… »
+    After(Wish),
+    /// Le PC va s'endormir ou s'éteindre.
+    Count { title: String, then: after::Then, until: f64 },
+    /// C'est fini : ce qu'on attendait, et quand.
+    Over { title: String, text: String },
 }
 
 pub struct Toast {
@@ -127,7 +143,10 @@ enum Msg {
     Done(String, Result<bool, String>),
     Ran(Result<(), String>),
     Replaced(Result<bool, String>),
+    Renewed(Result<bool, String>),
     Released,
+    Facts(Vec<Fact>),
+    Guarded(Result<(), String>),
 }
 
 pub struct App {
@@ -156,6 +175,18 @@ pub struct App {
     pub res: Res,
     pub span: usize,
 
+    /// Boîte noire : ce qui s'est passé, et ce qu'on en montre (tout, ralentissements, erreurs).
+    pub facts: Option<Vec<Fact>>,
+    pub facet: u8,
+    facts_at: f64,
+    /// Le veilleur se lance avec Windows.
+    pub guard: bool,
+    recorder: Option<Recorder>,
+    /// Le programme dont on attend la fin.
+    pub vigil: Option<Vigil>,
+    /// Heure où retirer l'icône de notification.
+    bell: Option<f64>,
+
     pub startup: Option<Vec<Entry>>,
     /// Bascules envoyées, pas encore confirmées.
     pub switching: Vec<String>,
@@ -165,6 +196,8 @@ pub struct App {
     pub busy: bool,
 
     pub replaced: bool,
+    /// Il s'ouvre à la place de celui de Windows, mais dans une version dépassée.
+    pub old: bool,
     pub other: Option<String>,
     pub admin: bool,
     /// Modèle du processeur.
@@ -200,6 +233,10 @@ pub const RAISE: u8 = 10;
 pub const SITE: u8 = 11;
 pub const AGAIN: u8 = 12;
 pub const CLEAR: u8 = 13;
+pub const CANCEL: u8 = 14;
+pub const GUARD: u8 = 15;
+pub const WIPE: u8 = 16;
+pub const RENEW: u8 = 17;
 
 fn number(x: impl Hash) -> usize {
     let mut h = DefaultHasher::new();
@@ -241,12 +278,20 @@ impl App {
             clicked: (0, -10.0),
             res: Res::Cpu,
             span: 0,
+            facts: None,
+            facet: 0,
+            facts_at: 0.0,
+            guard: false,
+            recorder: None,
+            vigil: None,
+            bell: None,
             startup: None,
             switching: Vec::new(),
             services: None,
             service: None,
             busy: false,
             replaced: false,
+            old: false,
             other: None,
             admin: system::is_admin(),
             processor: crate::probe::processor(),
@@ -264,8 +309,12 @@ impl App {
             wake,
             started: Instant::now(),
         };
+        app.guard = recorder::is_wanted(&app.bases);
         app.restyle();
         app.read_place();
+        if app.old {
+            app.toast("Nouvelle version installée : va dans Réglages, « Mettre à jour ».", true);
+        }
         app
     }
 
@@ -294,7 +343,7 @@ impl App {
 
     fn read_place(&mut self) {
         let p = Place::here();
-        (self.replaced, self.other) = (p.is_on(), p.other());
+        (self.replaced, self.other, self.old) = (p.is_on(), p.other(), p.is_old(&Spot::here().exe()));
     }
 
     fn work(&self, f: impl FnOnce(&Bases) -> Msg + Send + 'static) {
@@ -315,7 +364,12 @@ impl App {
     /// Rythme des mesures : ralenti quand personne ne regarde.
     fn pace(&self) {
         let s = SPEEDS[self.s.speed].1;
-        self.tell(Order::Every(if self.small && s > 0.0 { s.max(5.0) } else { s }));
+        self.tell(Order::Every(match s {
+            // En pause, il faut quand même voir finir ce qu'on attend.
+            0.0 if self.vigil.is_some() => 5.0,
+            s if self.small && s > 0.0 => s.max(5.0),
+            s => s,
+        }));
     }
 
     // ------------------------------------------------ mesures
@@ -324,11 +378,33 @@ impl App {
         // La première mesure n'a rien à comparer : elle ne compte pas dans les courbes.
         if !snap.cores.is_empty() {
             self.past.push(point);
+            self.record(&snap);
         }
+        let now = self.now();
+        let over = !snap.groups.is_empty() && self.vigil.as_mut().is_some_and(|v| v.look(&snap, now));
         self.snap = Some(snap);
         self.arrange();
+        if over {
+            self.over();
+        }
+        if self.tab == Tab::Journal && !self.small && now - self.facts_at > 30.0 {
+            self.load_facts();
+        }
         if !self.small {
             self.redraw();
+        }
+    }
+
+    /// Note les ralentissements, sauf si le veilleur s'en charge déjà.
+    fn record(&mut self, snap: &Snap) {
+        // Sans fenêtre, c'est un essai avec un PC inventé.
+        if self.window.is_invalid() {
+            return;
+        }
+        if recorder::is_awake() {
+            self.recorder = None;
+        } else if self.recorder.get_or_insert_with(Recorder::start).record(snap) && self.tab == Tab::Journal {
+            self.load_facts();
         }
     }
 
@@ -441,6 +517,16 @@ impl App {
         self.work(move |bases| Msg::Startup(startup::list(bases, &all)));
     }
 
+    pub fn load_facts(&mut self) {
+        self.facts_at = self.now();
+        self.work(|_| Msg::Facts(journal::load()));
+    }
+
+    /// Ce que la boîte noire montre, selon le filtre.
+    pub fn shown_facts(&self) -> Vec<&Fact> {
+        self.facts.iter().flatten().filter(|f| self.facet == 0 || f.what.slow() == (self.facet == 1)).collect()
+    }
+
     fn load_services(&mut self) {
         self.work(|_| Msg::Services(services::list()));
     }
@@ -471,6 +557,10 @@ impl App {
 
     fn reload(&mut self) {
         match self.tab {
+            Tab::Journal => {
+                self.guard = recorder::is_wanted(&self.bases);
+                self.load_facts();
+            }
             Tab::Startup => self.load_startup(),
             Tab::Services => self.load_services(),
             Tab::Settings => self.read_place(),
@@ -510,7 +600,66 @@ impl App {
             "" => "Il fait partie de Windows. Une fonction peut manquer jusqu'au prochain démarrage du PC.".to_owned(),
             a => format!("{a} Une fonction peut manquer jusqu'au prochain démarrage du PC."),
         };
-        self.sheet = Some(Sheet::Confirm { title: format!("Arrêter « {title} » ?"), detail, yes: "Arrêter quand même", then: Then::End(title, targets) });
+        self.sheet = Some(Sheet::Confirm { title: format!("Arrêter « {title} » ?"), detail, no: "Laisser tranquille", yes: "Arrêter quand même", then: Then::End(title, targets) });
+    }
+
+    // ------------------------------------------------ quand c'est fini
+
+    /// Commence à attendre ce programme, à la place du précédent.
+    pub fn wait_for(&mut self, wish: Wish) {
+        let text = match wish.then {
+            after::Then::Tell => format!("Je te préviens quand {} a fini. Tu peux réduire la fenêtre.", wish.title),
+            _ => format!("J'attends que {} ait fini. Tu peux réduire la fenêtre.", wish.title),
+        };
+        self.vigil = Some(Vigil::new(wish, self.now()));
+        after::stay_awake(true);
+        self.pace();
+        self.toast(&text, false);
+    }
+
+    fn give_up(&mut self) {
+        self.vigil = None;
+        after::stay_awake(false);
+        self.pace();
+    }
+
+    /// Le programme attendu a fini : prévenir, ou commencer le compte à rebours.
+    fn over(&mut self) {
+        let Some(v) = self.vigil.take() else { return };
+        self.pace();
+        let took = journal::span((self.now() - v.from) as u32);
+        let (title, then) = (v.wish.title, v.wish.then);
+        let text = format!("Fini à {}, après {took} d'attente.", format::hour(format::now()));
+        let head = format!("{title} a fini");
+        if then == after::Then::Tell {
+            after::stay_awake(false);
+            self.ring(&head, &text);
+            // Une question ouverte garde sa place.
+            if self.sheet.is_none() { self.sheet = Some(Sheet::Over { title: head, text }) } else { self.toast(&format!("{head}. {text}"), false) }
+        } else {
+            let what = if then == after::Then::Off { "s'éteint" } else { "se met en veille" };
+            self.ring(&head, &format!("Le PC {what} dans {:.0} secondes. Ouvre Gestionnaire pour annuler.", after::COUNT));
+            self.menu = None;
+            self.sheet = Some(Sheet::Count { title, then, until: self.now() + after::COUNT });
+            self.asks.push(Ask::Raise);
+        }
+        self.redraw();
+    }
+
+    fn ring(&mut self, title: &str, text: &str) {
+        shell::notify(self.window, title, text);
+        self.bell = Some(self.now() + 25.0);
+    }
+
+    /// Fin du compte à rebours : le PC s'endort ou s'éteint.
+    fn power(&mut self, then: after::Then) {
+        self.sheet = None;
+        after::stay_awake(false);
+        self.asks.push(Ask::Top(self.s.top));
+        self.save();
+        if let Err(e) = after::power(then) {
+            self.toast(&format!("Windows a refusé : {e}"), true);
+        }
     }
 
     /// Agit sur des processus ; si Windows refuse, redemande en administrateur.
@@ -553,6 +702,9 @@ impl App {
             out.push(item(Cmd::Restart, "Redémarrer le Bureau", '\u{E72C}'));
         }
         if !g.vital {
+            if g.members.iter().all(|p| p.at.pid != std::process::id()) {
+                out.push(item(Cmd::After, "Quand c'est fini…", '\u{E916}'));
+            }
             out.push(item(Cmd::Line, "", ' '));
             let paused = one.map_or_else(|| g.suspended(), |p| p.suspended);
             out.push(if paused { item(Cmd::Do(Deed::Resume), "Reprendre", '\u{E768}') } else { item(Cmd::Do(Deed::Suspend), "Mettre en pause", '\u{E769}') });
@@ -614,6 +766,11 @@ impl App {
                     _ => format!("{title} a la priorité normale."),
                 };
                 self.act(targets, deed, text);
+            }
+            Cmd::After => {
+                let subject = one.map_or_else(|| Subject::Whole(g.key.clone()), |p| Subject::One(p.at));
+                let title = one.filter(|p| g.members.len() > 1 && !p.role.is_empty()).map_or(title, |p| p.role.clone());
+                self.sheet = Some(Sheet::After(Wish { subject, title, path, when: When::Closed, then: after::Then::Tell }));
             }
             Cmd::Restart => {
                 let desk: Vec<Target> = g.members.iter().filter(|p| p.name.eq_ignore_ascii_case("explorer.exe")).map(|p| p.at).collect();
@@ -690,7 +847,7 @@ impl App {
         if s.windows && order != "lancer" {
             let detail = "Il fait partie de Windows. D'autres fonctions peuvent en dépendre ; tout revient au prochain démarrage du PC.".into();
             let yes = if order == "arreter" { "Arrêter quand même" } else { "Relancer" };
-            self.sheet = Some(Sheet::Confirm { title: format!("{} « {title} » ?", if order == "arreter" { "Arrêter" } else { "Relancer" }), detail, yes, then: Then::Service(name, order) });
+            self.sheet = Some(Sheet::Confirm { title: format!("{} « {title} » ?", if order == "arreter" { "Arrêter" } else { "Relancer" }), detail, no: "Laisser tranquille", yes, then: Then::Service(name, order) });
         } else {
             self.control(name, order);
         }
@@ -757,9 +914,35 @@ impl App {
                     Err(e) => self.toast(&e, true),
                 }
             }
+            Msg::Renewed(r) => {
+                self.busy = false;
+                self.read_place();
+                match r {
+                    Ok(true) => self.toast("C'est à jour. Ferme cette fenêtre et rouvre-la.", false),
+                    Ok(false) => self.toast("Sans ton accord, l'ancienne version reste.", true),
+                    Err(e) => self.toast(&e, true),
+                }
+            }
             // La version administrateur s'est ouverte et demandera à celle-ci de se fermer.
             Msg::Released => self.busy = false,
+            Msg::Facts(all) => self.facts = Some(all),
+            Msg::Guarded(r) => {
+                self.busy = false;
+                self.guard = recorder::is_wanted(&self.bases);
+                match r {
+                    Ok(()) if self.guard => self.toast("La boîte noire veille, même quand cette fenêtre est fermée.", false),
+                    Ok(()) => self.toast("Le veilleur est parti. Il ne démarre plus avec Windows.", false),
+                    Err(e) => self.toast(&e, true),
+                }
+            }
         }
+    }
+
+    /// Compte à rebours annulé.
+    fn call_off(&mut self) {
+        after::stay_awake(false);
+        self.asks.push(Ask::Top(self.s.top));
+        self.toast("Annulé : le PC reste allumé.", false);
     }
 
     pub fn save(&self) {
@@ -779,7 +962,7 @@ impl App {
             Act::Toast => self.toast = None,
             Act::Shade => {
                 self.menu = None;
-                if matches!(self.sheet, Some(Sheet::Confirm { .. })) {
+                if matches!(self.sheet, Some(Sheet::Confirm { .. } | Sheet::After(_) | Sheet::Over { .. })) {
                     self.sheet = None;
                 }
             }
@@ -804,7 +987,15 @@ impl App {
                 Tab::Services => self.service = self.shown_services().iter().map(|s| &s.name).find(|n| number(n) == i).cloned(),
                 _ => {}
             },
-            Act::Side(_) | Act::Wall | Act::Scroll | Act::Graph | Act::Field => {}
+            Act::Side(i) => {
+                if let Some(Sheet::After(wish)) = &mut self.sheet {
+                    match i {
+                        0..10 => wish.when = WHENS[i % WHENS.len()].0,
+                        _ => wish.then = THENS[(i - 10) % THENS.len()].0,
+                    }
+                }
+            }
+            Act::Wall | Act::Scroll | Act::Graph | Act::Field => {}
         }
         self.redraw();
     }
@@ -840,12 +1031,41 @@ impl App {
             (YES, _) => match self.sheet.take() {
                 Some(Sheet::Confirm { then: Then::End(title, targets), .. }) => self.act(targets, Deed::End, format!("{title} est arrêté.")),
                 Some(Sheet::Confirm { then: Then::Service(name, order), .. }) => self.control(name, order),
+                Some(Sheet::Confirm { then: Then::Leave, .. }) => {
+                    self.give_up();
+                    self.asks.push(Ask::Close);
+                }
+                Some(Sheet::After(wish)) => self.wait_for(wish),
+                Some(Sheet::Count { then, .. }) => self.power(then),
+                Some(Sheet::Over { .. }) => {}
                 sheet => {
                     self.sheet = sheet;
                     self.run();
                 }
             },
-            (NO, _) => self.sheet = None,
+            (NO, _) => match self.sheet.take() {
+                Some(Sheet::Confirm { then: Then::Leave, .. }) => self.asks.push(Ask::Minimize),
+                Some(Sheet::Count { .. }) => self.call_off(),
+                _ => {}
+            },
+            (CANCEL, _) => {
+                self.give_up();
+                self.toast("Je n'attends plus rien.", false);
+            }
+            (GUARD, _) if !self.busy => {
+                let on = !self.guard;
+                self.busy = true;
+                // Il passe la main : jamais deux à noter la même chose.
+                self.recorder.take().iter_mut().for_each(Recorder::finish);
+                self.work(move |bases| Msg::Guarded(recorder::switch(bases, on)));
+            }
+            (WIPE, _) => {
+                match journal::forget() {
+                    Ok(()) => self.toast("Relevés effacés. Ce que Windows a noté lui-même reste.", false),
+                    Err(e) => self.toast(&format!("Relevés non effacés : {e}"), true),
+                }
+                self.load_facts();
+            }
             (AS_ADMIN, _) => {
                 if let Some(Sheet::Run { admin, .. }) = &mut self.sheet {
                     *admin = !*admin;
@@ -876,6 +1096,10 @@ impl App {
                 self.busy = true;
                 self.work(move |_| Msg::Replaced(admin::replace(on)));
             }
+            (RENEW, _) if !self.busy => {
+                self.busy = true;
+                self.work(|_| Msg::Renewed(admin::refresh()));
+            }
             (STAY, _) => {
                 self.s.top = !self.s.top;
                 self.asks.push(Ask::Top(self.s.top));
@@ -886,6 +1110,7 @@ impl App {
                     self.toast(&e, true);
                 }
             }
+            (RAISE, _) if self.vigil.is_some() => self.toast("J'attends la fin d'un programme. Annule d'abord cette attente, à gauche.", true),
             (RAISE, _) if !self.busy => {
                 self.busy = true;
                 self.save();
@@ -907,6 +1132,10 @@ impl App {
                 self.resort();
             }
             Tab::Performance => self.span = n as usize % SPANS.len(),
+            Tab::Journal => {
+                self.facet = n % 3;
+                self.scroll[Tab::Journal as usize] = 0.0;
+            }
             Tab::Services => {
                 self.s.others = n == 1;
                 self.scroll[Tab::Services as usize] = 0.0;
@@ -1028,7 +1257,14 @@ impl Screen for App {
     /// Premier travail, une fois la fenêtre visible.
     fn shown(&mut self, window: HWND) {
         self.window = window;
-        self.watch = Some(Watch::start(&self.wake, SPEEDS[self.s.speed].1));
+        self.watch = Some(Watch::start(&self.wake, SPEEDS[self.s.speed].1, Probe::new));
+        // Demandé mais absent : il a pu être arrêté.
+        if self.guard {
+            self.work(|bases| {
+                recorder::wake_up(bases);
+                Msg::Done(String::new(), Ok(true))
+            });
+        }
         if self.s.top {
             self.asks.push(Ask::Top(true));
         }
@@ -1069,6 +1305,10 @@ impl Screen for App {
         if let Some((at, maximized)) = place {
             (self.s.window, self.s.maximized) = (Some(at), maximized);
         }
+        self.recorder.take().iter_mut().for_each(Recorder::finish);
+        if self.bell.take().is_some() {
+            shell::hush(self.window);
+        }
         self.save();
     }
 
@@ -1088,7 +1328,14 @@ impl Screen for App {
 
     /// Secondes avant le prochain passage de `tick`.
     fn next_tick(&self) -> Option<f64> {
-        self.toast.as_ref().map(|t| (t.until - self.now()).max(0.02))
+        let now = self.now();
+        let count = match self.sheet {
+            // À chaque seconde pleine, pour le chiffre affiché.
+            Some(Sheet::Count { until, .. }) => Some((until - now).fract().max(0.02)),
+            _ => None,
+        };
+        let others = [self.toast.as_ref().map(|t| t.until), self.bell].into_iter().flatten().map(|t| (t - now).max(0.02));
+        others.chain(count).min_by(f64::total_cmp)
     }
 
     fn tick(&mut self) {
@@ -1096,6 +1343,27 @@ impl Screen for App {
             self.toast = None;
             self.redraw();
         }
+        if self.bell.is_some_and(|t| t <= self.now()) {
+            self.bell = None;
+            shell::hush(self.window);
+        }
+        if let Some(Sheet::Count { then, until, .. }) = self.sheet {
+            if until <= self.now() {
+                self.power(then);
+            }
+            self.redraw();
+        }
+    }
+
+    /// Fermer pendant une attente l'annulerait : le dire d'abord.
+    fn may_close(&mut self) -> bool {
+        let Some(v) = &self.vigil else { return true };
+        let title = format!("J'attends encore la fin de {}", v.wish.title);
+        let detail = "Réduite, la fenêtre continue d'attendre et ne coûte presque rien. Fermée, l'attente est annulée.".into();
+        self.menu = None;
+        self.sheet = Some(Sheet::Confirm { title, detail, no: "Réduire et attendre", yes: "Fermer quand même", then: Then::Leave });
+        self.redraw();
+        false
     }
 
     /// La fenêtre revient au premier plan.
@@ -1211,7 +1479,11 @@ impl Screen for App {
         let page = view * 0.9;
         match VIRTUAL_KEY(vk) {
             VK_ESCAPE => {
-                if self.menu.take().is_some() || self.sheet.take().is_some() {
+                if self.menu.take().is_some() {
+                } else if let Some(sheet) = self.sheet.take() {
+                    if matches!(sheet, Sheet::Count { .. }) {
+                        self.call_off();
+                    }
                 } else if !self.query.is_empty() {
                     self.query.clear();
                     self.resort();
@@ -1219,6 +1491,8 @@ impl Screen for App {
                     (self.pick, self.service) = (None, None);
                 }
             }
+            // La fenêtre arrive par surprise : une touche déjà en route ne doit pas éteindre le PC.
+            _ if matches!(self.sheet, Some(Sheet::Count { .. })) => return false,
             VK_RETURN if self.sheet.is_some() => self.button(YES),
             VK_BACK => {
                 let Some(text) = self.field() else { return false };
@@ -1264,7 +1538,7 @@ impl Screen for App {
             VK_PRIOR => self.scroll_to(at - page),
             VK_HOME => self.scroll_to(0.0),
             VK_END => self.scroll_to(f32::MAX),
-            _ if ctrl && (0x31..0x36).contains(&vk) => self.go(TABS[vk as usize - 0x31].0),
+            _ if ctrl && (0x31..0x37).contains(&vk) => self.go(TABS[vk as usize - 0x31].0),
             _ => return false,
         }
         self.redraw();

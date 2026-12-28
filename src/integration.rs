@@ -144,7 +144,7 @@ impl Spot {
         }
         if settings {
             let data = crate::settings::data_dir();
-            for name in ["reglages.ini", "erreurs.txt"] {
+            for name in ["reglages.ini", "erreurs.txt", "boite-noire.txt", "dernier-etat.txt"] {
                 let _ = std::fs::remove_file(data.join(name));
             }
             let _ = std::fs::remove_dir(&data);

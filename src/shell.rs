@@ -10,7 +10,7 @@ use windows::Win32::Foundation::{HWND, SIZE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GetSystemMetrics, HICON, IMAGE_ICON, LR_SHARED, LoadImageW, SM_CXICON, SM_CXSMICON, SW_HIDE, SW_SHOWNORMAL};
 use windows::core::{HRESULT, HSTRING, PCWSTR, w};
 
 pub fn start_com() {
@@ -150,14 +150,64 @@ impl Icons {
     }
 }
 
+// ---------------------------------------------------------------- notifications
+
+fn bell(owner: HWND) -> NOTIFYICONDATAW {
+    NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: owner, uID: 1, ..Default::default() }
+}
+
+/// Notification de Windows, avec son bruit habituel ; le bouton de la barre des tâches clignote.
+pub fn notify(owner: HWND, title: &str, text: &str) {
+    if owner.is_invalid() || crate::window::quiet() {
+        return println!("notification : {title} · {text}");
+    }
+    let mut n = bell(owner);
+    n.uFlags = NIF_ICON | NIF_INFO | NIF_MESSAGE | NIF_TIP;
+    n.uCallbackMessage = crate::window::WM_BELL;
+    n.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
+    // Toujours un zéro à la fin, et jamais la moitié d'une lettre.
+    let put = |to: &mut [u16], s: &str| {
+        let mut at = 0;
+        for c in s.chars() {
+            if at + c.len_utf16() >= to.len() {
+                break;
+            }
+            at += c.encode_utf16(&mut to[at..]).len();
+        }
+    };
+    let (mut head, mut body, mut tip) = ([0u16; 64], [0u16; 256], [0u16; 128]);
+    put(&mut head, title);
+    put(&mut body, text);
+    put(&mut tip, "Gestionnaire");
+    (n.szInfoTitle, n.szInfo, n.szTip) = (head, body, tip);
+    unsafe {
+        let module = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
+        let icon = |px| LoadImageW(Some(module.into()), PCWSTR(1 as *const u16), IMAGE_ICON, px, px, LR_SHARED).map_or(HICON::default(), |i| HICON(i.0));
+        (n.hIcon, n.hBalloonIcon) = (icon(GetSystemMetrics(SM_CXSMICON)), icon(GetSystemMetrics(SM_CXICON)));
+        if !Shell_NotifyIconW(NIM_ADD, &n).as_bool() {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &n);
+        }
+        let _ = FlashWindowEx(&FLASHWINFO { cbSize: size_of::<FLASHWINFO>() as u32, hwnd: owner, dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG, uCount: 5, dwTimeout: 0 });
+    }
+}
+
+/// Retire l'icône posée par `notify`.
+pub fn hush(owner: HWND) {
+    if !owner.is_invalid() && !crate::window::quiet() {
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &bell(owner));
+        }
+    }
+}
+
 // ---------------------------------------------------------------- administrateur
 
-/// Relance ce programme en administrateur et attend sa fin. `Ok(false)` : refusé.
-pub fn elevated(args: &str) -> std::result::Result<bool, String> {
+/// Lance ce programme, ou une autre version de lui, en administrateur et attend sa fin. `Ok(false)` : refusé.
+pub fn elevated(exe: &Path, args: &str) -> std::result::Result<bool, String> {
     use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
     use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
     start_com();
-    let exe = HSTRING::from(std::env::current_exe().map_err(|e| e.to_string())?.as_path());
+    let exe = HSTRING::from(exe);
     let args = HSTRING::from(args);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
