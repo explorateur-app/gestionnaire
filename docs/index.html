@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gestionnaire : trouve ce qui fait ramer ton PC Windows</title>
+<meta name="description" content="Un gestionnaire de tâches gratuit pour Windows 10 et 11. Il dit en une phrase ce qui ralentit le PC, explique chaque programme en français et l'arrête sans casser Windows.">
+<meta property="og:title" content="Gestionnaire, trouve ce qui fait ramer ton PC">
+<meta property="og:description" content="Gratuit, Windows 10 et 11. Il nomme le coupable, l'explique en français et l'arrête.">
+<meta property="og:image" content="https://explorateur-app.github.io/gestionnaire/images/partage.png">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#2a0f1d">
+<link rel="icon" href="images/logo.png">
+<link rel="preload" href="polices/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="haut">
+  <a class="marque" href="#haut"><img src="images/logo.png" width="36" height="36" alt="">Gestionnaire</a>
+  <nav aria-label="Sections">
+    <a href="#fonctions">Fonctions</a>
+    <a href="#jamais">Ce qu'il refuse</a>
+    <a href="#installer">Installer</a>
+    <a href="https://github.com/explorateur-app/gestionnaire">Code source</a>
+  </nav>
+</header>
+
+<main id="haut">
+<section class="une" data-pouls>
+  <div class="une-texte">
+    <h1>Trouve ce qui fait ramer ton PC</h1>
+    <p>Gestionnaire nomme le coupable en une phrase, t'explique ce que c'est et l'arrête. Il peut prendre la place du gestionnaire des tâches de Windows.</p>
+    <p class="actions">
+      <a class="bouton" href="https://github.com/explorateur-app/gestionnaire/releases/latest/download/Gestionnaire-Setup.exe">Télécharger pour Windows</a>
+      <span class="details">Gratuit, version 1.0.0, 1,5 Mo<br>Windows 10 et 11, 64 bits</span>
+    </p>
+  </div>
+  <div class="essai">
+    <p class="dit" aria-live="polite" data-dit>Vieux logiciel fait ramer ce PC d'exemple.</p>
+    <ul>
+      <li data-charge="58"><b>Vieux logiciel</b><span>58 %</span><button type="button">Fin de tâche</button></li>
+      <li data-charge="19"><b>Navigateur, 40 onglets</b><span>19 %</span><button type="button">Fin de tâche</button></li>
+      <li data-charge="9"><b>Musique</b><span>9 %</span><button type="button">Fin de tâche</button></li>
+      <li data-vital><b>Client de Windows</b><span>0,1 %</span><button type="button">Fin de tâche</button></li>
+    </ul>
+  </div>
+  <div class="courbe">
+    <canvas data-courbe aria-hidden="true"></canvas>
+    <p><span>Processeur</span> <b data-total>88 %</b></p>
+  </div>
+</section>
+
+<figure class="vitrine">
+  <img src="images/programmes.webp" srcset="images/programmes-petit.webp 930w, images/programmes.webp 1860w" sizes="(max-width: 1180px) 94vw, 1060px" width="1860" height="1240" alt="La page Programmes : chaque programme avec le processeur, la mémoire, les fichiers et la carte graphique qu'il prend.">
+</figure>
+
+<section class="bloc fonctions" id="fonctions">
+  <article>
+    <div>
+      <h2>Le verdict est écrit en haut</h2>
+      <p>« Vieux logiciel ne répond plus. » Tu n'as pas à lire des colonnes de chiffres. Et les 18 processus de Chrome tiennent sur une ligne.</p>
+    </div>
+    <img loading="lazy" src="images/bloque.webp" srcset="images/bloque-petit.webp 930w, images/bloque.webp 1860w" sizes="(max-width: 900px) 94vw, 720px" width="1860" height="1240" alt="Un logiciel bloqué, annoncé en une phrase en haut de la page.">
+  </article>
+  <article>
+    <div>
+      <h2>Qui a causé ce pic&nbsp;?</h2>
+      <p>Passe la souris sur la courbe : les trois plus gourmands à ce moment-là s'affichent. La courbe garde les dix dernières minutes.</p>
+    </div>
+    <img loading="lazy" src="images/performances.webp" srcset="images/performances-petit.webp 930w, images/performances.webp 1860w" sizes="(max-width: 900px) 94vw, 720px" width="1860" height="1240" alt="La courbe du processeur, avec les trois programmes responsables d'un pic.">
+  </article>
+  <article>
+    <div>
+      <h2>« dwm.exe », en français</h2>
+      <p>C'est l'affichage des fenêtres. Les morceaux courants de Windows ont un vrai nom et une explication, pour que tu saches ce que tu arrêtes.</p>
+    </div>
+    <img loading="lazy" src="images/explique.webp" srcset="images/explique-petit.webp 930w, images/explique.webp 1860w" sizes="(max-width: 900px) 94vw, 720px" width="1860" height="1240" alt="L'explication d'un programme de Windows, en thème clair.">
+  </article>
+  <article>
+    <div>
+      <h2>À la place de celui de Windows</h2>
+      <p><kbd>Ctrl</kbd> <kbd>Maj</kbd> <kbd>Échap</kbd> ouvre alors Gestionnaire. Celui de Windows n'est pas supprimé : un bouton l'ouvre, un autre lui rend sa place.</p>
+    </div>
+    <img loading="lazy" src="images/reglages.webp" srcset="images/reglages-petit.webp 930w, images/reglages.webp 1860w" sizes="(max-width: 900px) 94vw, 720px" width="1860" height="1240" alt="Les réglages, avec le bouton Remplacer.">
+  </article>
+</section>
+
+<section class="jamais" id="jamais">
+  <h2>Ce qu'il refuse de faire</h2>
+  <dl>
+    <div><dt>Casser Windows</dt><dd>Certains processus éteignent le PC quand on les arrête. Gestionnaire les connaît et ne les arrête pas.</dd></div>
+    <div><dt>« Booster la RAM »</dt><dd>Windows s'en sert pour aller plus vite. La vider de force ralentit le PC.</dd></div>
+    <div><dt>Se connecter à internet</dt><dd>Pas de compte, pas de publicité, pas de statistiques. Rien ne sort de ton PC.</dd></div>
+  </dl>
+</section>
+
+<section class="installer" id="installer">
+  <div class="installer-texte">
+    <h2>Installé en une minute</h2>
+    <ol>
+      <li>
+        <h3>Télécharge le fichier</h3>
+        <p>Un seul fichier, <b>Gestionnaire-Setup.exe</b>. Il contient tout.</p>
+      </li>
+      <li>
+        <h3>Passe l'avertissement de Windows</h3>
+        <p>Windows affiche « Windows a protégé votre ordinateur », parce que le programme n'est pas signé : la signature s'achète, et ce projet est gratuit. Clique sur <b>Informations complémentaires</b>, puis <b>Exécuter quand même</b>. Si tu préfères vérifier d'abord, <a href="https://github.com/explorateur-app/gestionnaire">tout le code est public</a>.</p>
+      </li>
+      <li>
+        <h3>Installe, ou essaie sans installer</h3>
+        <p>Coche <b>Remplacer celui de Windows</b> si tu veux. C'est le seul choix qui demande l'accord de l'administrateur.</p>
+      </li>
+    </ol>
+    <a class="bouton" href="https://github.com/explorateur-app/gestionnaire/releases/latest/download/Gestionnaire-Setup.exe">Télécharger pour Windows</a>
+  </div>
+  <img loading="lazy" src="images/installation.webp" width="1560" height="1080" alt="La page d'installation, avec l'option pour remplacer celui de Windows.">
+</section>
+
+<section class="bloc questions">
+  <h2>Avant de te lancer</h2>
+  <dl>
+    <div><dt>Je perds mon travail si j'arrête un programme ?</dt><dd>Oui, ce qui n'est pas enregistré est perdu, comme avec celui de Windows. Essaie d'abord de fermer la fenêtre normalement.</dd></div>
+    <div><dt>Il voit le réseau de chaque programme ?</dt><dd>Non. Il montre le réseau de tout le PC. Windows réserve le détail par programme à l'administrateur.</dd></div>
+    <div><dt>Pourquoi il demande parfois mon accord ?</dt><dd>Pour prendre la place de celui de Windows, toucher à un service ou arrêter un programme lancé par l'administrateur. Le reste marche sans.</dd></div>
+    <div><dt>Et s'il disparaît alors qu'il remplace celui de Windows ?</dt><dd>Si un antivirus l'efface, par exemple, <kbd>Ctrl</kbd> <kbd>Maj</kbd> <kbd>Échap</kbd> n'ouvre plus rien. Réinstalle-le, puis clique sur « Rendre la place » dans ses réglages.</dd></div>
+    <div><dt>Et si je veux l'enlever ?</dt><dd>Paramètres de Windows, Applications installées, Gestionnaire, Désinstaller. Celui de Windows reprend sa place.</dd></div>
+    <div><dt>Il y a autre chose dans le même genre ?</dt><dd>Oui, par la même personne : <a href="https://explorateur-app.github.io/">Explorateur</a>, pour tes fichiers, et <a href="https://explorateur-app.github.io/optimiseur/">Optimiseur</a>, pour faire de la place.</dd></div>
+  </dl>
+  <p class="empreinte">Empreinte SHA-256 du fichier : <code data-empreinte>4ee249a33437dbd3965b8cd45f3a85f7e472bb8366ac656106c8e5220f078326</code></p>
+</section>
+</main>
+
+<footer>
+  <p>Gestionnaire est un logiciel libre, sous licence MIT. Il n'est pas affilié à Microsoft. Les captures montrent un PC inventé.</p>
+  <p><a href="https://github.com/explorateur-app/gestionnaire">Code source</a> <a href="https://github.com/explorateur-app/gestionnaire/issues">Signaler un problème</a> <a href="confidentialite.html">Confidentialité</a></p>
+</footer>
+<script src="pouls.js" defer></script>
+</body>
+</html>
