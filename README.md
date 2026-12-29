@@ -2,7 +2,7 @@
 
 Un gestionnaire de tâches gratuit pour Windows 10 et 11, écrit en Rust. Il dit ce qui ralentit le PC, en français.
 
-**[Le site](https://explorateur-app.github.io/gestionnaire/)** · **[Télécharger Gestionnaire-Setup.exe](https://github.com/explorateur-app/gestionnaire/releases/latest/download/Gestionnaire-Setup.exe)**
+**[Le site](https://explorateur-app.github.io/gestionnaire/)** · **[Microsoft Store](https://apps.microsoft.com/detail/9MXKS82KXTX5)** (sans « Remplacer ») · **[Télécharger Gestionnaire-Setup.exe](https://github.com/explorateur-app/gestionnaire/releases/latest/download/Gestionnaire-Setup.exe)**
 
 ![La page Programmes](https://explorateur-app.github.io/gestionnaire/images/programmes.webp)
 
